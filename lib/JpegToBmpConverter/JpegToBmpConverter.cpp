@@ -239,8 +239,8 @@ int bmpDrawCallback(JPEGDRAW* pDraw) {
 
 // Internal implementation with configurable target size and bit depth
 bool JpegToBmpConverter::jpegFileToBmpStreamInternal(HalFile& jpegFile, Print& bmpOut, int targetWidth,
-                                                     int targetHeight, bool oneBit, bool crop,
-                                                     bool originalThresholds) {
+                                                     int targetHeight, bool oneBit, bool crop, bool originalThresholds,
+                                                     bool boundOutputToTarget) {
   LOG_DBG("JPG", "Converting JPEG to %s BMP (target: %dx%d)", oneBit ? "1-bit" : "2-bit", targetWidth, targetHeight);
 
   if (ESP.getFreeHeap() < MIN_FREE_HEAP) {
@@ -317,7 +317,18 @@ bool JpegToBmpConverter::jpegFileToBmpStreamInternal(HalFile& jpegFile, Print& b
   ctx.blocksSinceYield = 0;
   ctx.error = false;
 
-  if (!ctx.output.begin(bmpOut, outWidth, outHeight, oneBit, originalThresholds)) return false;
+  // Crop mode scales to fill the target box (max of the two fit ratios), which overflows
+  // one axis whenever the source aspect doesn't match the box. For the bounded thumbnail
+  // APIs, emit only the centered targetWidth×targetHeight window; previously the overflow
+  // was written into the BMP, so consumers drawing the file 1:1 (home-screen thumbs)
+  // showed a corner of an oversized image instead of the intended crop. Full-screen
+  // conversions keep the oversized output — the sleep screen crops/letterboxes at draw
+  // time based on the user's cover mode setting.
+  const bool bounded = boundOutputToTarget && targetWidth > 0 && targetHeight > 0;
+  if (!ctx.output.begin(bmpOut, outWidth, outHeight, oneBit, originalThresholds, bounded ? targetWidth : 0,
+                        bounded ? targetHeight : 0)) {
+    return false;
+  }
   if (!smoothUpscale && !ctx.scaler.begin(scaleSrcWidth, scaleSrcHeight, ctx.output)) return false;
 
   // MCU row buffer: MAX_MCU_HEIGHT rows × decoded srcWidth columns of grayscale
@@ -372,5 +383,6 @@ bool JpegToBmpConverter::jpegFileToBmpStream(HalFile& jpegFile, Print& bmpOut, b
 // Convert to 1-bit BMP (black and white only, no grays) for fast home screen rendering
 bool JpegToBmpConverter::jpegFileTo1BitBmpStreamWithSize(HalFile& jpegFile, Print& bmpOut, int targetMaxWidth,
                                                          int targetMaxHeight) {
-  return jpegFileToBmpStreamInternal(jpegFile, bmpOut, targetMaxWidth, targetMaxHeight, true, true);
+  return jpegFileToBmpStreamInternal(jpegFile, bmpOut, targetMaxWidth, targetMaxHeight, true, /*crop=*/true,
+                                     /*originalThresholds=*/false, /*boundOutputToTarget=*/true);
 }

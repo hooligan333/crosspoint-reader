@@ -77,14 +77,18 @@ BmpStreamWriter::BmpStreamWriter() = default;
 BmpStreamWriter::~BmpStreamWriter() = default;
 
 bool BmpStreamWriter::begin(Print& output, const int width, const int height, const bool oneBit,
-                            const bool originalThresholds) {
+                            const bool originalThresholds, const int emitWidth, const int emitHeight) {
   if (width <= 0 || height <= 0) return false;
 
   this->output = &output;
   this->width = width;
   this->height = height;
+  this->emitWidth = (emitWidth > 0 && emitWidth < width) ? emitWidth : width;
+  this->emitHeight = (emitHeight > 0 && emitHeight < height) ? emitHeight : height;
+  offsetX = (width - this->emitWidth) / 2;
+  offsetY = (height - this->emitHeight) / 2;
   this->oneBit = oneBit;
-  bytesPerRow = (width * (oneBit ? 1 : 2) + 31) / 32 * 4;
+  bytesPerRow = (this->emitWidth * (oneBit ? 1 : 2) + 31) / 32 * 4;
 
   packedRow = makeUniqueNoThrow<uint8_t[]>(bytesPerRow);
   if (!packedRow) {
@@ -93,20 +97,20 @@ bool BmpStreamWriter::begin(Print& output, const int width, const int height, co
   }
 
   if (oneBit) {
-    atkinson1BitDitherer = makeUniqueNoThrow<Atkinson1BitDitherer>(width);
+    atkinson1BitDitherer = makeUniqueNoThrow<Atkinson1BitDitherer>(this->emitWidth);
     if (!atkinson1BitDitherer || !atkinson1BitDitherer->isValid()) {
       LOG_ERR("BMP", "OOM: 1-bit ditherer");
       return false;
     }
   } else {
-    atkinsonDitherer = makeUniqueNoThrow<AtkinsonDitherer>(width, originalThresholds);
+    atkinsonDitherer = makeUniqueNoThrow<AtkinsonDitherer>(this->emitWidth, originalThresholds);
     if (!atkinsonDitherer || !atkinsonDitherer->isValid()) {
       LOG_ERR("BMP", "OOM: 2-bit ditherer");
       return false;
     }
   }
 
-  if (!writeBmpHeader(output, width, height, oneBit)) {
+  if (!writeBmpHeader(output, this->emitWidth, this->emitHeight, oneBit)) {
     LOG_ERR("BMP", "Failed to write BMP header");
     return false;
   }
@@ -115,15 +119,24 @@ bool BmpStreamWriter::begin(Print& output, const int width, const int height, co
 
 bool BmpStreamWriter::writeRow(const uint8_t* grayRow, const int y) {
   if (!output || !grayRow || y < 0 || y >= height) return false;
+  if (y < offsetY || y >= offsetY + emitHeight) {
+    // Outside the emitted window: consumed, not written, but paced like a written row.
+    if (++rowsSinceYield >= 8) {
+      rowsSinceYield = 0;
+      vTaskDelay(1);
+    }
+    return true;
+  }
   memset(packedRow.get(), 0, bytesPerRow);
+  grayRow += offsetX;
 
   if (oneBit) {
-    for (int x = 0; x < width; x++) {
+    for (int x = 0; x < emitWidth; x++) {
       packedRow[x / 8] |= atkinson1BitDitherer->processPixel(grayRow[x], x) << (7 - x % 8);
     }
     atkinson1BitDitherer->nextRow();
   } else {
-    for (int x = 0; x < width; x++) {
+    for (int x = 0; x < emitWidth; x++) {
       const uint8_t gray = adjustPixel(grayRow[x]);
       packedRow[(x * 2) / 8] |= atkinsonDitherer->processPixel(gray, x) << (6 - (x * 2) % 8);
     }

@@ -18,7 +18,12 @@ class BmpStreamWriter {
   BmpStreamWriter(const BmpStreamWriter&) = delete;
   BmpStreamWriter& operator=(const BmpStreamWriter&) = delete;
 
-  bool begin(Print& output, int width, int height, bool oneBit, bool originalThresholds = false);
+  // width x height is the scaled image the rows describe. A positive emitWidth/emitHeight smaller
+  // than it bounds the BMP to the centered emitWidth x emitHeight window of that image: the header,
+  // the packed row and the ditherers are sized to the window, and rows and columns outside it are
+  // consumed without being written. 0 (the default) writes the whole image.
+  bool begin(Print& output, int width, int height, bool oneBit, bool originalThresholds = false, int emitWidth = 0,
+             int emitHeight = 0);
   bool writeRow(const uint8_t* grayRow, int y);
 
   int getWidth() const { return width; }
@@ -29,6 +34,10 @@ class BmpStreamWriter {
   Print* output{nullptr};
   int width{0};
   int height{0};
+  int emitWidth{0};
+  int emitHeight{0};
+  int offsetX{0};
+  int offsetY{0};
   int bytesPerRow{0};
   bool oneBit{false};
   uint8_t rowsSinceYield{0};

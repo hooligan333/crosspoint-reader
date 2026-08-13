@@ -274,7 +274,8 @@ static void convertScanlineToGray(const PngDecodeContext& ctx, uint8_t* grayRow)
 }
 
 bool PngToBmpConverter::pngFileToBmpStreamInternal(HalFile& pngFile, Print& bmpOut, int targetWidth, int targetHeight,
-                                                   bool oneBit, bool crop, bool originalThresholds) {
+                                                   bool oneBit, bool crop, bool originalThresholds,
+                                                   bool boundOutputToTarget) {
   LOG_DBG("PNG", "Converting PNG to %s BMP (target: %dx%d)", oneBit ? "1-bit" : "2-bit", targetWidth, targetHeight);
 
   // Verify PNG signature
@@ -445,8 +446,20 @@ bool PngToBmpConverter::pngFileToBmpStreamInternal(HalFile& pngFile, Print& bmpO
   LOG_DBG("PNG", "Scaling %ux%u -> %dx%d (target %dx%d)", width, height, outWidth, outHeight, targetWidth,
           targetHeight);
 
+  // Crop mode scales to fill the target box (max of the two fit ratios), which overflows
+  // one axis whenever the source aspect doesn't match the box. For the bounded thumbnail
+  // APIs, emit only the centered targetWidth×targetHeight window; previously the overflow
+  // was written into the BMP, so consumers drawing the file 1:1 (home-screen thumbs)
+  // showed a corner of an oversized image instead of the intended crop. Full-screen
+  // conversions keep the oversized output — the sleep screen crops/letterboxes at draw
+  // time based on the user's cover mode setting. (Same logic as JpegToBmpConverter.)
+  // Every scanline is still decoded and scaled, so defiltering is unaffected.
+  const bool bounded = boundOutputToTarget && targetWidth > 0 && targetHeight > 0;
   BmpStreamWriter output;
-  if (!output.begin(bmpOut, outWidth, outHeight, oneBit, originalThresholds)) return false;
+  if (!output.begin(bmpOut, outWidth, outHeight, oneBit, originalThresholds, bounded ? targetWidth : 0,
+                    bounded ? targetHeight : 0)) {
+    return false;
+  }
 
   GrayRowScaler scaler;
   if (!scaler.begin(width, height, output)) return false;
@@ -493,5 +506,6 @@ bool PngToBmpConverter::pngFileToBmpStream(HalFile& pngFile, Print& bmpOut, bool
 
 bool PngToBmpConverter::pngFileTo1BitBmpStreamWithSize(HalFile& pngFile, Print& bmpOut, int targetMaxWidth,
                                                        int targetMaxHeight) {
-  return pngFileToBmpStreamInternal(pngFile, bmpOut, targetMaxWidth, targetMaxHeight, true, true);
+  return pngFileToBmpStreamInternal(pngFile, bmpOut, targetMaxWidth, targetMaxHeight, true, /*crop=*/true,
+                                    /*originalThresholds=*/false, /*boundOutputToTarget=*/true);
 }
