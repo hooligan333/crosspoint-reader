@@ -241,6 +241,16 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
 #endif
   emit(SettingInfo::Toggle(StrId::STR_FRONTLIGHT, &CrossPointSettings::frontlightOn, "frontlightOn",
                            StrId::STR_FRONTLIGHT));
+#ifdef CROSSPOINT_PWR_TOGGLE_LIGHT
+  // Remembered set of the "Toggle Light" action (bit0 frontlight, bit1
+  // night mode). Persisted, but category-less so it stays out of the
+  // on-device Settings screen: it is state the action writes, not a
+  // preference. The range clamps a corrupt file to the two bits. Since
+  // upstream #4316 a category-less entry is not on the web settings page
+  // either; the settings JSON API still carries it.
+  emit(SettingInfo::Value(StrId::STR_TOGGLE_LIGHT, &CrossPointSettings::pwrToggleLightRemembered,
+                          {0, CrossPointSettings::TOGGLE_LIGHT_MASK, 1}, "pwrToggleLightRemembered"));
+#endif
 
   // --- KOReader Sync (web-only, uses KOReaderCredentialStore) ---
   emit(SettingInfo::DynamicString(
