@@ -12,6 +12,7 @@
 #include <HalDisplay.h>
 #include <HalFrontlight.h>
 #include <HalGPIO.h>
+#include <HalHeapGauge.h>
 #include <HalMemory.h>
 #include <HalPowerManager.h>
 #include <HalStorage.h>
@@ -464,9 +465,17 @@ bool EpubReaderActivity::makeRoomForChapterBuild() {
 }
 
 bool EpubReaderActivity::buildTickHeapGate() {
+#ifdef CROSSPOINT_PSRAM_HEAP_GAUGE
+  // The fork's gate view (HalHeapGauge.h): malloc-visible INTERNAL RAM. Upstream
+  // measures the default heap, which on PSRAM boards includes PSRAM and so
+  // almost never pauses; this keeps the stricter internal-RAM pause the combo
+  // envs have always had.
+  const HalMemory::HeapStats heap{gateFreeHeap(), 0, 0, gateMaxAllocHeap()};
+#else
   // The heap the build's malloc and new draw from. With PSRAM, small requests fall back to it once internal
   // RAM runs out, so internal RAM alone paused builds for good (OnePage). Without PSRAM both are the same.
   const auto heap = HalMemory::getDefaultHeap();
+#endif
   const bool paused =
       heap.freeBytes < BACKGROUND_BUILD_MIN_FREE_HEAP || heap.largestBlockBytes < BACKGROUND_BUILD_MIN_MAX_ALLOC;
   if (paused && !buildHeapPaused) {
@@ -560,7 +569,7 @@ void EpubReaderActivity::idlePrewarmTick() {
     return;
   }
 
-  if (ESP.getFreeHeap() <= RENDER_MIN_FREE_HEAP || ESP.getMaxAllocHeap() <= BACKGROUND_BUILD_MIN_MAX_ALLOC) {
+  if (gateFreeHeap() <= RENDER_MIN_FREE_HEAP || gateMaxAllocHeap() <= BACKGROUND_BUILD_MIN_MAX_ALLOC) {
     return;
   }
 
@@ -1150,8 +1159,7 @@ bool EpubReaderActivity::imageDecodeStep(bool& workPlausible) {
       imageDecodeBasePage = section->currentPage;
       imageDecodeDeclined = 0;
     }
-    if (ESP.getFreeHeap() < IMAGE_DECODE_MIN_FREE_HEAP || ESP.getMaxAllocHeap() < IMAGE_DECODE_MIN_MAX_ALLOC)
-      return false;
+    if (gateFreeHeap() < IMAGE_DECODE_MIN_FREE_HEAP || gateMaxAllocHeap() < IMAGE_DECODE_MIN_MAX_ALLOC) return false;
 
     std::unique_ptr<Page> page;
     // The page this scan reads: either `page` above, or the resident cache entry
@@ -3020,8 +3028,8 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     constexpr size_t PLANE_BUF_HEADROOM = 60000;
     constexpr size_t PLANE_BUF_MAX_ALLOC_RESERVE = 16 * 1024;
     const auto planeBufFits = [planeBytes] {
-      return ESP.getFreeHeap() >= planeBytes + PLANE_BUF_HEADROOM &&
-             ESP.getMaxAllocHeap() >= planeBytes + PLANE_BUF_MAX_ALLOC_RESERVE;
+      return gateFreeHeap() >= planeBytes + PLANE_BUF_HEADROOM &&
+             gateMaxAllocHeap() >= planeBytes + PLANE_BUF_MAX_ALLOC_RESERVE;
     };
     uint8_t* lsbPlaneBuf = nullptr;
     uint8_t* msbPlaneBuf = nullptr;

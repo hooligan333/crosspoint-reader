@@ -13,6 +13,7 @@ target_include_directories(SdCardFontTest PRIVATE
   ${OT_SHAPER_INCLUDE_DIR}
   ${REPO_ROOT}/lib/Utf8
   ${REPO_ROOT}/lib/Memory
+  ${REPO_ROOT}/lib/hal
 )
 target_link_libraries(SdCardFontTest PRIVATE crosspoint_test_common GTest::gtest_main)
 target_compile_options(SdCardFontTest PRIVATE -fno-exceptions)
@@ -34,6 +35,7 @@ target_include_directories(SdCardFontPsramTest PRIVATE
   ${OT_SHAPER_INCLUDE_DIR}
   ${REPO_ROOT}/lib/Utf8
   ${REPO_ROOT}/lib/Memory
+  ${REPO_ROOT}/lib/hal
 )
 target_compile_definitions(SdCardFontPsramTest PRIVATE BOARD_HAS_PSRAM)
 target_compile_options(SdCardFontPsramTest PRIVATE -fno-exceptions)
