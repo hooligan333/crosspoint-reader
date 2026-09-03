@@ -59,6 +59,7 @@
 #include "SdCardFont.h"
 #include "SdCardFontSystem.h"
 #include "SilentRestart.h"
+#include "UsageLog.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/settings/TextSettingsActivity.h"
 #include "clippings/ClippingText.h"
@@ -1791,6 +1792,10 @@ void EpubReaderActivity::loop() {
     bool succeeded = false;
     while (queued > 0 && section && !isAtEndOfBook()) {
       if (!pageTurnLocked(forward)) break;
+#ifdef CROSSPOINT_USAGE_LOG
+      // One PAGE row per applied turn, however many collapse into this refresh.
+      usageLog.notePageTurn(forward);
+#endif
       succeeded = true;
       --queued;
     }
@@ -1839,6 +1844,10 @@ void EpubReaderActivity::loop() {
   if (longPress && SETTINGS.longPressButtonBehavior == SETTINGS.CHAPTER_SKIP) {
     const bool succeeded = skipPages(nextTriggered ? 1 : -1);
     notePageTurn(false, succeeded);
+#ifdef CROSSPOINT_USAGE_LOG
+    // A chapter skip, not a page turn: the log records it as such.
+    if (succeeded) usageLog.notePageTurn(nextTriggered, true);
+#endif
     if (succeeded && (touch.prev || touch.next)) haptic_feedback::touchAction(true);
     requestUpdate();
     return;
@@ -1868,6 +1877,9 @@ void EpubReaderActivity::loop() {
 
   const bool succeeded = pageTurn(!prevTriggered);
   notePageTurn(!prevTriggered, succeeded);
+#ifdef CROSSPOINT_USAGE_LOG
+  if (succeeded) usageLog.notePageTurn(!prevTriggered);
+#endif
   if (succeeded && (touch.prev || touch.next)) haptic_feedback::touchAction();
   requestUpdate();
 }
