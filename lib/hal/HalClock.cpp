@@ -52,7 +52,7 @@ bool HalClock::localTime(struct tm& out) const {
   return true;
 }
 
-#ifdef CROSSPOINT_USAGE_LOG
+#if defined(CROSSPOINT_USAGE_LOG) || defined(CROSSPOINT_FLASHCARDS)
 bool HalClock::getDateTime(Rtc::DateTime& out) const {
   if (!_available) return false;
   return _sdkRtc.now(out);
