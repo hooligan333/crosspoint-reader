@@ -46,7 +46,7 @@ STR_DICT_HISTORY_FULL: "Історія пошукових запитів пер�
 STR_DICT_RESTORE_FAILED: "Не вдалося відновити позицію"
 STR_WIFI_NETWORKS: "Мережі Wi-Fi"
 STR_NO_NETWORKS: "Мереж не знайдено"
-STR_NETWORKS_FOUND: "Знайдено мереж: %zu"
+STR_NETWORKS_FOUND: "Знайдено мереж: %lu"
 STR_SCANNING: "Сканування..."
 STR_FINDING_SAVED_WIFI: "Пошук збереженої мережі Wi-Fi..."
 STR_CONNECTING: "Підключення..."
