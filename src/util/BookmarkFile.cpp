@@ -94,7 +94,7 @@ bool write(const std::string& bookPath, const std::vector<BookmarkEntry>& bookma
            const BookmarkFile::SyncState& state) {
   for (const auto& bookmark : bookmarks) {
     if (bookmark.name.size() > BookmarkEntry::MAX_NAME_LENGTH) {
-      LOG_ERR("BKM", "Bookmark name exceeds %zu bytes", BookmarkEntry::MAX_NAME_LENGTH);
+      LOG_ERR("BKM", "Bookmark name exceeds %lu bytes", static_cast<unsigned long>(BookmarkEntry::MAX_NAME_LENGTH));
       return false;
     }
   }
