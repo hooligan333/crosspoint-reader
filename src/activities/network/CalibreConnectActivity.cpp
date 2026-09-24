@@ -1,8 +1,6 @@
 #include "CalibreConnectActivity.h"
 
-#ifndef CROSSPOINT_NO_MDNS
 #include <ESPmDNS.h>
-#endif
 #include <GfxRenderer.h>
 #include <I18n.h>
 #include <WiFi.h>
@@ -55,9 +53,7 @@ void CalibreConnectActivity::onExit() {
   Activity::onExit();
 
   webServer.reset();
-#ifndef CROSSPOINT_NO_MDNS
   MDNS.end();
-#endif
 
   if (WiFi.getMode() != WIFI_MODE_NULL) {
     WiFi.disconnect(false);
@@ -79,13 +75,11 @@ void CalibreConnectActivity::startWebServer() {
   state = CalibreConnectState::SERVER_STARTING;
   requestUpdate();
 
-#ifndef CROSSPOINT_NO_MDNS
   MDNS.end();
   if (MDNS.begin(HOSTNAME)) {
     // mDNS is optional for the Calibre plugin but still helpful for users.
     LOG_DBG("CAL", "mDNS started: http://%s.local/", HOSTNAME);
   }
-#endif
 
   webServer.reset(new CrossPointWebServer());
   webServer->begin(renderer);
