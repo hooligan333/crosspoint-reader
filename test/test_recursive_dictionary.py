@@ -81,6 +81,7 @@ harness = r'''
 #include <Memory.h>
 #include "activities/ActivityResult.h"
 #include "components/HeaderBackTapTarget.h"
+#include "util/DictPlainPaging.h"  // fork: wrapText()/selection pages paginate by height
 #define LOG_ERR(...) ((void)0)
 template<typename... Args> void logDebug(Args&&...) {}
 #define LOG_DBG(...) logDebug(__VA_ARGS__)
@@ -402,12 +403,12 @@ int main() {
   SETTINGS.lineCompression = 1.5f;
   assert(view.prepareDefinition(view.content) && view.buildPlainSelectionPages());
   assert(view.renderer.lastLineCompression == 1.5f);
-  assert(view.content.linesPerPage == 1 && view.content.totalPages == 7);
+  assert(view.content.totalPages == 7);  // fork: height paging, no linesPerPage
   view.lookup->selectionPages.clear();
   SETTINGS.lineCompression = 0.6f;
   assert(view.prepareDefinition(view.content) && view.buildPlainSelectionPages());
   assert(view.renderer.lastLineCompression == 0.6f);
-  assert(view.content.linesPerPage == 3 && view.content.totalPages == 3);
+  assert(view.content.totalPages == 3);
   assert(static_cast<const PageLine&>(*view.lookup->selectionPages[0]->elements[1]).y == 6);
   SETTINGS.lineCompression = 1.0f;
   view.lookup->selectionPages.clear();
