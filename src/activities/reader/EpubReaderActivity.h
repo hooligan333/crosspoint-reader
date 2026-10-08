@@ -347,6 +347,11 @@ class EpubReaderActivity final : public ReaderActivity {
   void bgBuildTaskLoop();
   void startBgBuildTask();
   void stopBgBuildTask();
+  // Sleep entry, from prepareForSleep() (ActivityManager::prepareForSleep, under
+  // the RenderLock): stops the build task and, if a tick's framebuffer loan left
+  // the page white, puts it back before the sleep screen keeps or saves the
+  // frame. See the .cpp.
+  void prepareBgBuildForSleep();
   // Fallback wake for the fully-parked idle wait (see bgBuildTaskLoop): every
   // work arrival is notified, so this only bounds a retry of deferrable idle
   // work. On a tickless-idle board it is also this task's last residual wake
