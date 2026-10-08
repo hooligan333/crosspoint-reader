@@ -575,7 +575,10 @@ static bool joinWifiForSleep(const bool showPopup) {
   }
   // Sleep can be the first WiFi use since boot or deep-sleep wake.
   WIFI_STORE.loadFromFile();
-  if (showPopup) GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
+  if (showPopup) {
+    RenderLock lock;  // a framebuffer draw, like the drain's toasts; see deliverSleepPluginEvents()
+    GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
+  }
   WiFi.mode(WIFI_STA);
   const std::vector<WifiCredential> networks = pickSleepNetworks();
   if (networks.empty()) {
@@ -648,7 +651,18 @@ static void deliverSleepPluginEvents(const bool allowNetwork) {
     LOG_INF("SLP", "Sleep events not delivered: network not allowed");
     return;
   }
+  // Every draw below (the join popup, and the drain's per-event toasts) goes
+  // straight into the framebuffer, so it takes the RenderLock like any other
+  // draw from this task. Without it the render task can be mid-render -- and,
+  // on a FrameBufferLoan (chapter-load image probes), holding a framebuffer
+  // that GfxRenderer has nulled -- while this draws, which faults instead of
+  // sleeping. The drain's HTTP runs under it too: the render task has nothing
+  // to do this close to sleep, and this task holds no other lock that a
+  // render could wait on (HalPowerManager::Lock is not a mutex here; the
+  // order RenderLock -> modeMutex is the established one). The WiFi join
+  // stays outside it.
   if (WiFi.status() == WL_CONNECTED) {
+    RenderLock lock;
     pluginevents::drain(&renderer, 4, SLEEP_DRAIN_LIMITS);
     return;
   }
@@ -659,7 +673,10 @@ static void deliverSleepPluginEvents(const bool allowNetwork) {
     LOG_INF("SLP", "Sleep events not delivered: no queued event asks for a connection");
     return;
   }
-  if (joinWifiForSleep(true)) pluginevents::drain(&renderer, 4, SLEEP_DRAIN_LIMITS);
+  if (joinWifiForSleep(true)) {
+    RenderLock lock;
+    pluginevents::drain(&renderer, 4, SLEEP_DRAIN_LIMITS);
+  }
 }
 
 // Sync On Sleep: syncs the book the reader was showing. Runs after the sleep
