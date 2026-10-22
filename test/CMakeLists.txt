@@ -104,6 +104,7 @@ add_subdirectory(clipping_preview)
 add_subdirectory(glyph_bitmap)
 add_subdirectory(bmp_stream_writer)
 add_subdirectory(deck_sync)
+add_subdirectory(tracking_logic)
 
 add_subdirectory(clipping_store)
 add_subdirectory(reader_session)
