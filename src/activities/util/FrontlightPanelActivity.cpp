@@ -75,7 +75,18 @@ void FrontlightPanelActivity::onEnter() {
     touchModeRestore = SETTINGS.touchReaderControls;
   }
 
-  resetUi();
+  {
+    // resetUi() derives the theme tokens from the UI body font's line height, a
+    // GfxRenderer::fontMap lookup. This panel is pushed over the reader, whose
+    // background build keeps running on the other core and inserts and evicts
+    // book-embedded font sizes in that map under this lock. onEnter() runs after
+    // ActivityManager released its own lock and nothing in resetUi() takes it or
+    // waits on another task, so the blocking acquire only serializes with a
+    // build tick or a render in flight. Keep the lock at the call site: other
+    // callers of resetUi() already hold it (the reader menu, the toolbar).
+    RenderLock lock;
+    resetUi();
+  }
   app.on(ACTION_BRIGHTNESS, &FrontlightPanelActivity::onBrightnessEvent, this);
   app.on(ACTION_WARMTH, &FrontlightPanelActivity::onWarmthEvent, this);
   app.on(ACTION_TOGGLE, &FrontlightPanelActivity::onToggleEvent, this);
