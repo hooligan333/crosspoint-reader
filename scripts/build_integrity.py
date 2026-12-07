@@ -11,13 +11,17 @@ linking B's kernel unless pioarduino's rebuild logic notices. The only
 trustworthy evidence is the ARTIFACT, so this guard:
 
   1. PRE-BUILD: refuses to build when free disk is low on the project
-     filesystem or the one holding ~/.platformio (the ENOSPC guard).
+     filesystem or the one holding ~/.platformio (the ENOSPC guard), or when
+     the env's configuration fails a configuration check (below).
   2. POST-BUILD: checks the per-env expectations in MANIFEST below against the
      build products -- firmware.map (primarily), firmware.bin vs. the env's
      app partition, and the env's generated sdkconfig.<env> where the map
      cannot show a setting. It never reads the shared framework package.
-     One kind (extra_script) reads the env's own configuration instead (a
-     build script an env must carry); no current entry uses it.
+     Two kinds read the env's own configuration instead: extra_script (a
+     build script the env must carry; no current entry uses it) and
+     base_scripts (the env's extra_scripts carry all of [base]'s, in order:
+     the fork's lists repeat [base]'s rather than compose it, and r12 found
+     two new upstream pre-scripts silently missing from every fork env).
 
 The guard is read-only: it never changes a build product.
 
@@ -35,6 +39,8 @@ a warning otherwise; they describe the CURRENT ini, not the artifact):
       [--partitions partitions.csv] [-v]
   python scripts/build_integrity.py --list          # print the manifest
   python scripts/build_integrity.py --preflight     # disk check only
+  python scripts/build_integrity.py --preflight --env x4pro-combo [--ini ...]
+      # disk check + that env's configuration checks (the pre: phase)
 """
 
 import argparse
@@ -67,6 +73,12 @@ TAG = "[build-integrity]"
 #                  PlatformIO hook reads the env's config; standalone runs read
 #                  platformio.ini through PlatformIO's own parser when it is
 #                  importable, and otherwise skip it with a warning)
+#   base_scripts   the env's extra_scripts contain every entry of section
+#                  [pattern]'s extra_scripts, in that order (other entries may
+#                  sit between them); value: regexes for entries of that list
+#                  the env leaves out on purpose. Read like extra_script.
+# The configuration kinds (extra_script, base_scripts) also run in the pre:
+# phase, which refuses to start a build that fails one.
 # --------------------------------------------------------------------------
 
 REBUILD_FIX = (
@@ -225,11 +237,42 @@ COMBO_KERNEL = CUSTOM_KERNEL + [
 
 COMBO_COMMON = COMBO_KERNEL + BT_ON
 
+
+def fork_build(exempt=(), exempt_note=""):
+    """Every fork env runs [base]'s build scripts. The fork's lists
+    ([build_integrity], [build_integrity_ble]) repeat [base]'s rather than
+    compose it, so a script upstream adds to [base] merges cleanly and is
+    silently missing from every fork env (r12: patch_arduino_dns.py and
+    share_builtin_tables.py). The table check is the artifact side of the
+    second one."""
+    return [
+        _x("base_scripts", "base",
+           "extra_scripts carry all of [base]'s, in [base]'s order"
+           + exempt_note,
+           "the fork's script lists repeat [base]'s by hand: add the entry to "
+           "[build_integrity] / [build_integrity_ble] in platformio.ini, in "
+           "[base]'s order", tuple(exempt)),
+        _x("require_object", r"^\.rodata\.\S*builtin_font_tables",
+           "shared built-in font tables placed (builtin_font_tables::)",
+           "the built-in fonts were compiled from the unpacked tables: "
+           "pre:lib/EpdFont/scripts/share_builtin_tables.py did not run for "
+           "this env (main.cpp's \"share_builtin_tables.py did not run\" "
+           "#warning), so the image carries duplicate font tables and uses "
+           "more flash"),
+    ]
+
+
+# x4-rss / x4-flash leave out [base]'s Bluetooth controller link script
+# ([fork_no_ble], platformio.ini): they build no Bluetooth.
+FORK_BUILD_NO_BLE = fork_build(
+    (r"^post:scripts/patch_arduino_ble_controller\.py$",),
+    " (minus the BLE controller link script: Bluetooth off)")
+
 PMSTATS_ONLY_SYMBOL = r"^esp_pm_light_sleep_register_cbs$"
 PMSTATS_ONLY_OBJECT = r"^\.bss\.s_time_in_mode .*libesp_pm\.a\(pm_impl\.c\.o(?:bj)?\)"
 
 MANIFEST = {
-    "x4pro-combo": COMBO_COMMON + [
+    "x4pro-combo": COMBO_COMMON + fork_build() + [
         # The pmstats kernel lives in the SAME esp32s3 package slot; these
         # catch it leaking into a plain combo build.
         _x("forbid_object", PMSTATS_ONLY_OBJECT,
@@ -245,7 +288,7 @@ MANIFEST = {
         _x("sdkconfig", "CONFIG_PM_PROFILING", "sdkconfig PM_PROFILING off",
            "only the pmstats env profiles esp_pm", "n"),
     ],
-    "x4pro-combo-pmstats": COMBO_COMMON + [
+    "x4pro-combo-pmstats": COMBO_COMMON + fork_build() + [
         _x("require_object", PMSTATS_ONLY_OBJECT,
            "PM_PROFILING tables placed (.bss.s_time_in_mode)",
            "no esp_pm profiling tables: the kernel lacks CONFIG_PM_PROFILING "
@@ -261,7 +304,7 @@ MANIFEST = {
     # C3 envs: base + firmware_tuned_c3 kernel, PM deliberately off. Their
     # generated sdkconfig is written under whichever C3 env last rebuilt the
     # core (usually sdkconfig.default), so it is not per-env: map checks only.
-    "x4-rss": CUSTOM_KERNEL + BT_OFF + [
+    "x4-rss": CUSTOM_KERNEL + BT_OFF + FORK_BUILD_NO_BLE + [
         _x("forbid_symbol", r"^esp_pm_impl_init$",
            "no esp_pm (C3 kernel has PM off)",
            "esp_pm is linked, which no C3 env configures -- wrong kernel"),
@@ -274,7 +317,7 @@ MANIFEST = {
            "flashcard/soft-clock code is linked: this is an x4-flash "
            "artifact, not x4-rss"),
     ],
-    "x4-flash": CUSTOM_KERNEL + BT_OFF + [
+    "x4-flash": CUSTOM_KERNEL + BT_OFF + FORK_BUILD_NO_BLE + [
         _x("forbid_symbol", r"^esp_pm_impl_init$",
            "no esp_pm (C3 kernel has PM off)",
            "esp_pm is linked, which no C3 env configures -- wrong kernel"),
@@ -426,10 +469,73 @@ def app_slot_bytes(partitions_csv):
 # Checks
 # --------------------------------------------------------------------------
 
+CONFIG_KINDS = ("extra_script", "base_scripts")
+
+
+def config_check(env_name, ex, scripts):
+    """One configuration check. scripts: section -> that section's
+    extra_scripts (a list), or None when the configuration is unavailable
+    (scripts itself may be None). Return (ok, fail_text), or None when
+    skipped."""
+    entries = scripts(f"env:{env_name}") if scripts else None
+    if entries is None:
+        return None
+    entries = [str(entry).strip() for entry in entries]
+    if ex["kind"] == "extra_script":
+        rx = re.compile(ex["pattern"])
+        if any(rx.search(entry) for entry in entries):
+            return True, None
+        return False, (f"{ex['what']}: not in this env's extra_scripts -- "
+                       f"{ex['why']}")
+    reference = scripts(ex["pattern"])
+    if reference is None:
+        return None
+    exempt = [re.compile(p) for p in ex["value"] or ()]
+    at = 0
+    for script in (str(entry).strip() for entry in reference):
+        if any(rx.search(script) for rx in exempt):
+            continue
+        if script in entries[at:]:
+            at = entries.index(script, at) + 1
+            continue
+        where = (f"out of [{ex['pattern']}]'s order in" if script in entries
+                 else "missing from")
+        return False, (f"{ex['what']}: {script} is {where} this env's "
+                       f"extra_scripts -- {ex['why']}")
+    return True, None
+
+
+def config_preflight(env_name, scripts):
+    """The env's configuration checks alone (the pre: phase). Return (ok,
+    report_text)."""
+    fails, passes, skipped = [], [], 0
+    for ex in MANIFEST.get(env_name, []):
+        if ex["kind"] not in CONFIG_KINDS:
+            continue
+        result = config_check(env_name, ex, scripts)
+        if result is None:
+            skipped += 1
+        elif result[0]:
+            passes.append(ex["what"])
+        else:
+            fails.append(result[1])
+    total = len(passes) + len(fails)
+    if fails:
+        return False, "\n".join(
+            [f"{TAG} {env_name}: CONFIGURATION CHECK FAILED ({len(fails)} of "
+             f"{total}) -- refusing to build."]
+            + [f"  FAIL {f}" for f in fails])
+    text = f"{TAG} {env_name}: configuration OK ({total} checks)"
+    if skipped:
+        text += (f"\n  WARN {skipped} extra_scripts check(s) skipped (the "
+                 "env's configuration was not available)")
+    return True, text
+
+
 def run_checks(env_name, map_path, bin_path=None, sdkconfig_path=None,
                partitions_path=None, verbose=False, elf_path=None,
-               max_map_age_s=120, extra_scripts=None):
-    """Return (ok, report_text)."""
+               max_map_age_s=120, scripts=None):
+    """Return (ok, report_text). scripts: see config_check()."""
     if env_name not in MANIFEST:
         return False, (f"{TAG} {env_name}: no expectations in MANIFEST "
                        f"({Path(__file__).name}). Known envs: "
@@ -469,16 +575,14 @@ def run_checks(env_name, map_path, bin_path=None, sdkconfig_path=None,
     scripts_skipped = 0
     for ex in MANIFEST[env_name]:
         kind, pat, what = ex["kind"], ex["pattern"], ex["what"]
-        if kind == "extra_script":
-            if extra_scripts is None:
+        if kind in CONFIG_KINDS:
+            result = config_check(env_name, ex, scripts)
+            if result is None:
                 scripts_skipped += 1
-                continue
-            rx = re.compile(pat)
-            if any(rx.search(str(entry).strip()) for entry in extra_scripts):
+            elif result[0]:
                 passes.append(what)
             else:
-                fails.append(f"{what}: not in this env's extra_scripts -- "
-                             f"{ex['why']}")
+                fails.append(result[1])
             continue
         if kind == "sdkconfig":
             if sdk is None:
@@ -609,6 +713,12 @@ def _pio_hook(env):
     print(text if not ok else f"{TAG} {env_name}: {text}")
     if not ok:
         env.Exit(1)
+    # The configuration checks again (the post: phase counts them too): a build
+    # missing one of [base]'s scripts is refused before anything compiles.
+    ok, text = config_preflight(env_name, _env_scripts(env))
+    print(text)
+    if not ok:
+        env.Exit(1)
 
 
 def _as_list(value):
@@ -619,25 +729,37 @@ def _as_list(value):
     return [str(v) for v in value]
 
 
-def _env_extra_scripts(env, env_name):
-    """The env's extra_scripts as configured (None when unavailable)."""
+def _scripts_reader(config):
+    """section -> that section's extra_scripts as configured (interpolation
+    and `extends` resolved), or None when unavailable. config: a PlatformIO
+    ProjectConfig, or None."""
+    def read(section):
+        if config is None:
+            return None
+        try:
+            return _as_list(config.get(section, "extra_scripts"))
+        except Exception:  # pylint: disable=broad-except
+            return None
+    return read
+
+
+def _env_scripts(env):
+    """The hook: this build's own project configuration."""
     try:
-        return _as_list(env.GetProjectConfig().get(f"env:{env_name}",
-                                                   "extra_scripts"))
+        return _scripts_reader(env.GetProjectConfig())
     except Exception:  # pylint: disable=broad-except
-        return None
+        return _scripts_reader(None)
 
 
-def _ini_extra_scripts(env_name, ini_path):
-    """Standalone: the env's extra_scripts through PlatformIO's own parser
-    (interpolation and `extends` included), or None when PlatformIO is not
-    importable from this interpreter."""
+def _ini_scripts(ini_path):
+    """Standalone: platformio.ini through PlatformIO's own parser, or a
+    reader that yields None when PlatformIO is not importable from this
+    interpreter."""
     try:
         from platformio.project.config import ProjectConfig  # pylint: disable=import-error,import-outside-toplevel
-        return _as_list(ProjectConfig(str(ini_path)).get(f"env:{env_name}",
-                                                         "extra_scripts"))
+        return _scripts_reader(ProjectConfig(str(ini_path)))
     except Exception:  # pylint: disable=broad-except
-        return None
+        return _scripts_reader(None)
 
 
 def _pio_register_check(env, env_name):
@@ -659,7 +781,7 @@ def _pio_register_check(env, env_name):
             sdkconfig_path=project_dir / f"sdkconfig.{env_name}",
             partitions_path=partitions,
             elf_path=build_dir / f"{progname}.elf",
-            extra_scripts=_env_extra_scripts(env, env_name),
+            scripts=_env_scripts(env),
         )
         print(f"{report} [{time.monotonic() - t0:.1f} s]")
         return 0 if ok else 1
@@ -696,7 +818,8 @@ if __name__ == "__main__":
         help="platformio.ini for the extra_scripts checks (default: the "
              "repo's; read only when PlatformIO is importable)")
     ap.add_argument("--preflight", action="store_true",
-                    help="run only the disk preflight (cwd + ~/.platformio)")
+                    help="run only the disk preflight (cwd + ~/.platformio) "
+                         "and, with --env, that env's configuration checks")
     ap.add_argument("--list", action="store_true",
                     help="print the expectations manifest")
     ap.add_argument("-v", "--verbose", action="store_true",
@@ -708,22 +831,31 @@ if __name__ == "__main__":
             for ex in exps:
                 print(f"  {ex['kind']:<15} {ex['what']}")
         sys.exit(0)
+    needs_scripts = any(ex["kind"] in CONFIG_KINDS
+                        for ex in MANIFEST.get(a.env, []))
+    if needs_scripts and not Path(a.ini).is_file():
+        ap.error(f"--ini {a.ini}: no such file")
     if a.preflight:
         ok, text = disk_preflight({
             "the current directory": os.getcwd(),
             "~/.platformio": os.environ.get("PLATFORMIO_CORE_DIR",
                                             "~/.platformio")}, min_free_gb())
         print(text if not ok else f"{TAG} {text}")
+        if a.env:
+            if a.env not in MANIFEST:
+                ap.error(f"{a.env}: no expectations in MANIFEST")
+            config_ok, text = config_preflight(
+                a.env, _ini_scripts(a.ini) if needs_scripts else None)
+            print(text)
+            ok = ok and config_ok
         sys.exit(0 if ok else 1)
     if not a.env or not a.map:
         ap.error("--env and --map are required (or --preflight / --list)")
     t0 = time.monotonic()
-    needs_scripts = any(ex["kind"] == "extra_script"
-                        for ex in MANIFEST.get(a.env, []))
     ok, report = run_checks(a.env, a.map, a.bin, a.sdkconfig, a.partitions,
                             verbose=a.verbose,
-                            extra_scripts=(_ini_extra_scripts(a.env, a.ini)
-                                           if needs_scripts else None))
+                            scripts=(_ini_scripts(a.ini)
+                                     if needs_scripts else None))
     print(f"{report} [{time.monotonic() - t0:.1f} s]")
     sys.exit(0 if ok else 1)
 elif "Import" in globals():
