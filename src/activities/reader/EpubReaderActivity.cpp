@@ -490,7 +490,10 @@ void EpubReaderActivity::openReaderMenu() {
     panelHoldJumped = false;
     panelCursorShown = !mappedInput.hasTouch();
     if (!toolbarUi) toolbarUi = std::make_unique<ReaderToolbarUi>(renderer);
-    toolbarUi->begin();
+    {
+      RenderLock lock;  // begin() reads fontMap; see openOverlay()
+      toolbarUi->begin();
+    }
     discardOverlayPage();
     requestUpdate();
     return;
@@ -4425,7 +4428,15 @@ void EpubReaderActivity::openOverlay(Overlay target) {
   const Overlay previous = overlay;
   const uint32_t paintsBefore = overlayPaintsAfterRender.load();
   if (!toolbarUi) toolbarUi = std::make_unique<ReaderToolbarUi>(renderer);
-  if (previous == Overlay::None) toolbarUi->begin();
+  if (previous == Overlay::None) {
+    // begin() derives the theme tokens from the UI body font's line height, a
+    // GfxRenderer::fontMap lookup, and the background build on the other core
+    // inserts and evicts book-embedded font sizes in that map under this lock.
+    // No caller holds it here (loop(), the remote shortcut, result handlers),
+    // and the lock stays out of begin() itself, so each call site takes it.
+    RenderLock lock;
+    toolbarUi->begin();
+  }
   // Buttons show a cursor from the start; touch boards only once a button moves it.
   panelCursorShown = !mappedInput.hasTouch();
   switch (target) {
@@ -4746,8 +4757,11 @@ void EpubReaderActivity::handleOverlayInput() {
                                  applyReaderTextSettings();
                                  overlay = Overlay::Text;  // back to the Text panel
                                  panelIndex = 0;
-                                 if (toolbarUi) toolbarUi->begin();  // the picker drew its own FUI screen
-                                 requestUpdate();                    // re-render page + Text panel
+                                 if (toolbarUi) {    // the picker drew its own FUI screen
+                                   RenderLock lock;  // begin() reads fontMap; see openOverlay()
+                                   toolbarUi->begin();
+                                 }
+                                 requestUpdate();  // re-render page + Text panel
                                });
       } else if (panelIndex == 4) {
         // Focus Reading is a genuine on/off: a tap toggles and applies live.
