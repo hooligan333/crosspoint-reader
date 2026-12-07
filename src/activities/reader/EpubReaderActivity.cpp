@@ -1265,7 +1265,7 @@ bool EpubReaderActivity::renderSpecEquals(const ReaderRenderSpec& a, const Reade
          a.paragraphAlignment == b.paragraphAlignment && a.viewportWidth == b.viewportWidth &&
          a.viewportHeight == b.viewportHeight && a.hyphenationEnabled == b.hyphenationEnabled &&
          a.embeddedStyle == b.embeddedStyle && a.imageRendering == b.imageRendering &&
-         a.focusReadingEnabled == b.focusReadingEnabled;
+         a.focusReadingEnabled == b.focusReadingEnabled && a.publisherFonts == b.publisherFonts;
 }
 
 void EpubReaderActivity::discardPrebuiltSection() {
