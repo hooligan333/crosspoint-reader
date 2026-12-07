@@ -77,6 +77,43 @@ TEST(BmpStreamWriter, AreaAveragesRowsBeforePacking) {
   EXPECT_EQ(output.bytes[70], 0x10);
 }
 
+// Fork: the bounded cover-thumbnail window (5361233e, moved onto the shared writer when upstream #3666
+// deleted the converters' own BMP output). A 6x4 image whose centered 2x2 is black on white: only that
+// window may reach the file, sized in the header.
+TEST(BmpStreamWriter, EmitsOnlyTheCenteredWindow) {
+  VectorPrint output;
+  BmpStreamWriter writer;
+  ASSERT_TRUE(writer.begin(output, 6, 4, true, false, 2, 2));
+  EXPECT_EQ(writer.getWidth(), 6);  // the scaler still feeds the whole image
+  EXPECT_EQ(writer.getHeight(), 4);
+  ASSERT_EQ(output.bytes.size(), 62);
+  EXPECT_EQ(read32(output.bytes, 18), 2);
+  EXPECT_EQ(read32(output.bytes, 22), static_cast<uint32_t>(-2));
+  EXPECT_EQ(read32(output.bytes, 2), 62 + 2 * 4);
+
+  for (int y = 0; y < 4; y++) {
+    uint8_t row[6] = {255, 255, 255, 255, 255, 255};
+    if (y == 1 || y == 2) row[2] = row[3] = 0;
+    ASSERT_TRUE(writer.writeRow(row, y));
+  }
+  ASSERT_EQ(output.bytes.size(), 62 + 2 * 4);  // rows 0 and 3 consumed, not written
+  EXPECT_EQ(output.bytes[62], 0x00);           // columns 2..3 of row 1, both black
+  EXPECT_EQ(output.bytes[66], 0x00);           // columns 2..3 of row 2
+}
+
+TEST(BmpStreamWriter, WindowNoSmallerThanTheImageWritesItWhole) {
+  VectorPrint output;
+  BmpStreamWriter writer;
+  ASSERT_TRUE(writer.begin(output, 2, 1, true, false, 5, 5));
+  ASSERT_EQ(output.bytes.size(), 62);
+  EXPECT_EQ(read32(output.bytes, 18), 2);
+  EXPECT_EQ(read32(output.bytes, 22), UINT32_MAX);
+  const uint8_t row[] = {0, 255};
+  ASSERT_TRUE(writer.writeRow(row, 0));
+  ASSERT_EQ(output.bytes.size(), 66);
+  EXPECT_EQ(output.bytes[62], 0x40);
+}
+
 TEST(BmpStreamWriter, CalculatesFitAndCropDimensions) {
   int width;
   int height;
