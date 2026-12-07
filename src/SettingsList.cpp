@@ -231,22 +231,25 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
                          {StrId::STR_FMT_AUTHOR_TITLE, StrId::STR_FMT_TITLE_AUTHOR, StrId::STR_FMT_TITLE},
                          "opdsFilenameFormat"));
 #ifdef CROSSPOINT_RSS_SYNC
-  // RSS feed URL + destination folder: persisted + web-exposed, but
-  // category-less like the OPDS pair above, because RssSettingsActivity
+  // RSS feed URL + destination folder: persisted and edited on the web settings
+  // page, but kept off the device Settings screen, because RssSettingsActivity
   // (Settings > Connectivity > Configure RSS Feed) owns the on-device editing.
-  emit(SettingInfo::String(StrId::STR_RSS_FEED_URL, &SETTINGS.rssFeedUrl[0], sizeof(SETTINGS.rssFeedUrl),
-                           "rssFeedUrl"));
+  // Since upstream #4316 a category-less row is not on the web page at all, so
+  // the pair gets a web-only group (like the Frontlight card): any category that
+  // is not a device section stays off the device screen.
+  emit(SettingInfo::String(StrId::STR_RSS_FEED_URL, &SETTINGS.rssFeedUrl[0], sizeof(SETTINGS.rssFeedUrl), "rssFeedUrl",
+                           StrId::STR_RSS_CONFIGURE));
   emit(SettingInfo::String(StrId::STR_RSS_DEST_FOLDER, &SETTINGS.rssDestFolder[0], sizeof(SETTINGS.rssDestFolder),
-                           "rssDestFolder"));
+                           "rssDestFolder", StrId::STR_RSS_CONFIGURE));
 #endif
 #ifdef CROSSPOINT_FLASHCARDS
-  // Deck feed URL + destination folder: same category-less treatment as
-  // the RSS pair above, because FlashcardSettingsActivity (Settings >
+  // Deck feed URL + destination folder: same web-only group treatment as the
+  // RSS pair above, because FlashcardSettingsActivity (Settings >
   // Connectivity > Configure Deck Feed) owns the on-device editing.
   emit(SettingInfo::String(StrId::STR_DECK_FEED_URL, &SETTINGS.flashcardFeedUrl[0], sizeof(SETTINGS.flashcardFeedUrl),
-                           "flashcardFeedUrl"));
+                           "flashcardFeedUrl", StrId::STR_DECK_CONFIGURE));
   emit(SettingInfo::String(StrId::STR_DECK_DEST_FOLDER, &SETTINGS.flashcardDestFolder[0],
-                           sizeof(SETTINGS.flashcardDestFolder), "flashcardDestFolder"));
+                           sizeof(SETTINGS.flashcardDestFolder), "flashcardDestFolder", StrId::STR_DECK_CONFIGURE));
 #endif
 
   // Frontlight quick-panel state: the swipe panel owns it on the device, and
