@@ -2286,6 +2286,15 @@ void EpubReaderActivity::loop() {
       held = turns.held;
     }
     bool succeeded = false;
+#ifdef CROSSPOINT_NEXT_SECTION_PREBUILD
+    // Upstream's run stops at a chapter edge because the turn that crosses it
+    // drops `section`. A forward crossing that adopts the parked prebuild keeps
+    // `section` set (now the next chapter, possibly still building or a parked
+    // partial), so the run is also stopped, and its remainder carried, when the
+    // spine moved -- the next pass then splits the remainder against the
+    // adopted section, as upstream does against a freshly loaded one.
+    const int runSpine = currentSpineIndex;
+#endif
     while (queued > 0 && section && !isAtEndOfBook()) {
       if (!pageTurnLocked(forward)) break;
 #ifdef CROSSPOINT_USAGE_LOG
@@ -2294,6 +2303,9 @@ void EpubReaderActivity::loop() {
 #endif
       succeeded = true;
       --queued;
+#ifdef CROSSPOINT_NEXT_SECTION_PREBUILD
+      if (currentSpineIndex != runSpine) break;
+#endif
     }
 #ifdef CROSSPOINT_USAGE_LOG
     // One PT row per refresh: the run's last applied turn is the page that gets
@@ -2307,7 +2319,12 @@ void EpubReaderActivity::loop() {
     requestUpdate();
     // Held turns follow the render that finds where the chapter ends; a run
     // that crossed into another chapter resumes once that chapter has loaded.
-    const int carried = isAtEndOfBook() ? 0 : queuedTurnsToCarry(queued, held, !section);
+#ifdef CROSSPOINT_NEXT_SECTION_PREBUILD
+    const bool leftTheChapter = !section || currentSpineIndex != runSpine;
+#else
+    const bool leftTheChapter = !section;
+#endif
+    const int carried = isAtEndOfBook() ? 0 : queuedTurnsToCarry(queued, held, leftTheChapter);
     return static_cast<int8_t>(forward ? carried : -carried);
   };
   if (pendingManualTurn != 0 && !turnGuardActive) {
